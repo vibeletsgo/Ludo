@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+  <title>Onchain Ludo — Play on Monad</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎲</text></svg>">
+  <meta name="description" content="Onchain Ludo - Stake MON, Play, Win on Monad Testnet"/>
+  <meta name="theme-color" content="#FAFAF8"/>
+  <style>*{box-sizing:border-box;margin:0;padding:0;}body{background:#FAFAF8;overflow-x:hidden;}#root{min-height:100vh;}</style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script type="text/babel" data-type="module">
+const { useState, useEffect, useCallback, useRef, useMemo } = React;
+
+/* ═══════════════ SOUND ENGINE ═══════════════ */
+class SFX {
+  constructor() { this.c = null; this.on = true; }
+  init() { if (!this.c) this.c = new (window.AudioContext || window.webkitAudioContext)(); if (this.c.state === "suspended") this.c.resume(); }
+  t(tp, fr, du, vo, dl) { var c = this.c, n = c.currentTime, o = c.createOscillator(), g = c.createGain(); o.type = tp; o.frequency.setValueAtTime(fr, n + dl); g.gain.setValueAtTime(vo, n + dl); g.gain.exponentialRampToValueAtTime(0.001, n + dl + du); o.connect(g); g.connect(c.destination); o.start(n + dl); o.stop(n + dl + du); }
+  p(s) { if (!this.on) return; try { this.init(); } catch(e) { return; } var self = this;
+    if (s==="click") self.t("sine",900,.06,.12,0);
+    if (s==="dice"){for(var i=0;i<6;i++) self.t("square",200+Math.random()*400,.05,.07,i*.06); self.t("sine",120,.18,.15,.45);}
+    if (s==="move"){self.t("sine",440,.1,.1,0);self.t("sine",560,.1,.1,.05);}
+    if (s==="capture"){self.t("sawtooth",300,.12,.12,0);self.t("sawtooth",220,.12,.12,.08);}
+    if (s==="six")[523,659,784].forEach(function(f,i){self.t("triangle",f,.22,.13,i*.09);});
+    if (s==="win")[523,587,659,784,880,1047].forEach(function(f,i){self.t("triangle",f,.3,.15,i*.11);});
+    if (s==="turn") self.t("sine",880,.12,.07,0);
+    if (s==="enter"){self.t("triangle",300,.08,.12,0);self.t("triangle",700,.12,.12,.06);}
+    if (s==="home")[660,880,1100].forEach(function(f,i){self.t("sine",f,.18,.13,i*.07);});
+    if (s==="error"){self.t("square",200,.08,.08,0);self.t("square",150,.1,.08,.08);}
+    if (s==="match")[440,554,659,880].forEach(function(f,i){self.t("triangle",f,.15,.1,i*.08);});
+  }
+}
+var sfx = new SFX();
+
+/* ═══════════════ FAIR DICE ═══════════════ */
+function makeDiceBag(){var b=[1,2,3,4,5,6,1,2,3,4,5,6];for(var i=b.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=b[i];b[i]=b[j];b[j]=t;}return b;}
+var diceBag=makeDiceBag(), bagIdx=0;
+function fairDice(){if(bagIdx>=diceBag.length){diceBag=makeDiceBag();bagIdx=0;}return diceBag[bagIdx++];}
+
+/* ═══════════════ GAME DATA ═══════════════ */
+var PL = {
+  0:{name:"Red",c:"#E53935",dk:"#B71C1C",lt:"#EF5350",bg:"#FFCDD2"},
+  1:{name:"Green",c:"#43A047",dk:"#1B5E20",lt:"#66BB6A",bg:"#C8E6C9"},
+  2:{name:"Blue",c:"#1E88E5",dk:"#0D47A1",lt:"#42A5F5",bg:"#BBDEFB"},
+  3:{name:"Yellow",c:"#FDD835",dk:"#F9A825",lt:"#FFEE58",bg:"#FFF9C4"},
+};
+var TRACK=[{r:6,c:1},{r:6,c:2},{r:6,c:3},{r:6,c:4},{r:6,c:5},{r:5,c:6},{r:4,c:6},{r:3,c:6},{r:2,c:6},{r:1,c:6},{r:0,c:6},{r:0,c:7},{r:0,c:8},{r:1,c:8},{r:2,c:8},{r:3,c:8},{r:4,c:8},{r:5,c:8},{r:6,c:8},{r:6,c:9},{r:6,c:10},{r:6,c:11},{r:6,c:12},{r:6,c:13},{r:6,c:14},{r:7,c:14},{r:8,c:14},{r:8,c:13},{r:8,c:12},{r:8,c:11},{r:8,c:10},{r:8,c:9},{r:8,c:8},{r:9,c:8},{r:10,c:8},{r:11,c:8},{r:12,c:8},{r:13,c:8},{r:14,c:8},{r:14,c:7},{r:14,c:6},{r:13,c:6},{r:12,c:6},{r:11,c:6},{r:10,c:6},{r:9,c:6},{r:8,c:5},{r:8,c:4},{r:8,c:3},{r:8,c:2},{r:8,c:1},{r:8,c:0},{r:7,c:0},{r:6,c:0}];
+var HP={0:[{r:7,c:1},{r:7,c:2},{r:7,c:3},{r:7,c:4},{r:7,c:5},{r:7,c:6}],1:[{r:1,c:7},{r:2,c:7},{r:3,c:7},{r:4,c:7},{r:5,c:7},{r:6,c:7}],2:[{r:7,c:13},{r:7,c:12},{r:7,c:11},{r:7,c:10},{r:7,c:9},{r:7,c:8}],3:[{r:13,c:7},{r:12,c:7},{r:11,c:7},{r:10,c:7},{r:9,c:7},{r:8,c:7}]};
+var HB={0:[{r:2,c:2},{r:2,c:4},{r:4,c:2},{r:4,c:4}],1:[{r:2,c:10},{r:2,c:12},{r:4,c:10},{r:4,c:12}],2:[{r:10,c:10},{r:10,c:12},{r:12,c:10},{r:12,c:12}],3:[{r:10,c:2},{r:10,c:4},{r:12,c:2},{r:12,c:4}]};
+var SAFE=[0,8,13,21,26,34,39,47];
+var START={0:0,1:13,2:26,3:39};
+var HOME_ENTRY={0:51,1:12,2:25,3:38};
+var AVS=["😎","🦊","🐼","🦁","🐲","🦄","🐙","🎃","👾","🤖","🧙","🦅"];
+var LBN=["CryptoKing","LudoMaster","BlockBoss","ChainWiz","TokenPro","DiceLord","StakeHero","Web3Queen","HashKnight","MintPanda","NFTiger","GasGuru","MonadEagle","MonadStar","MonadBaron","ScrollSage","MonadAngel","NodeNinja","WalletWolf","OracleOwl","ValidViper","LedgerLion","RollRocket","DiceNinja","BoardBoss","PawnPower","KingSlayer","QueenBee","GameGod","PlayPunk","WinWarrior","GloryGamer","TrophyTitan","StarStriker","ProPlayer","EliteEagle","MasterMind","GrandGuru","AlphaAce","BetaBoss","GammaGod","DeltaDuke","OmegaOracle","SigmaStar","ThetaTitan","ZetaZero","IotaIcon","KappaKing","LambdaLord","MuMaster"];
+var MLB=[];for(var mi=0;mi<100;mi++) MLB.push({rank:mi+1,name:LBN[mi%50]+(mi>=50?mi:""),wins:Math.max(1,500-mi*4+Math.floor(Math.random()*40)),mon:Math.floor(5000-mi*40+Math.random()*800),avatar:AVS[mi%12],online:Math.random()>0.5});
+function getOnlineCount(){return Math.floor(47+Math.random()*53);}
+
+/* ═══════════════ MON POOL SYSTEM ═══════════════ */
+var POOLS=[
+  {label:"1 MON",entry:1,prize4:[2.4,1.2],prize2:[1.8]},
+  {label:"5 MON",entry:5,prize4:[12,6],prize2:[9]},
+  {label:"10 MON",entry:10,prize4:[24,12],prize2:[18]},
+  {label:"100 MON",entry:100,prize4:[240,120],prize2:[180]},
+  {label:"500 MON",entry:500,prize4:[1200,600],prize2:[900]},
+  {label:"1000 MON",entry:1000,prize4:[2400,1200],prize2:[1800]},
+];
+var SIGNUP_BONUS = 1000;
+
+/* ═══════════════ GAME ENGINE ═══════════════ */
+var GP={LOBBY:"L",ROLLING:"R",MOVING:"M",OVER:"O"};
+function mkSt(n){var tk={};for(var p=0;p<n;p++){tk[p]=[];for(var i=0;i<4;i++) tk[p].push({id:p+"-"+i,player:p,index:i,pos:-1,hs:-1,done:false});}return{phase:GP.LOBBY,cur:0,np:n,tokens:tk,dice:null,sixCnt:0,winner:null,log:[],mid:null,bot:false};}
+function tkPos(tk){if(tk.done) return HP[tk.player][5];if(tk.pos===-1) return HB[tk.player][tk.index];if(tk.hs>=0) return HP[tk.player][tk.hs];return TRACK[(START[tk.player]+tk.pos)%52];}
+
+function canMv(tk,dv,all){
+  if(tk.done) return false; if(tk.pos===-1) return dv===6; if(tk.hs>=0) return tk.hs+dv<=5;
+  var pid=tk.player, curAbs=(START[pid]+tk.pos)%52, stepsToHome=0, checkPos=curAbs;
+  while(checkPos!==HOME_ENTRY[pid]){checkPos=(checkPos+1)%52;stepsToHome++;if(stepsToHome>52) return false;}
+  stepsToHome+=1;
+  if(dv<stepsToHome){var newAbs=(curAbs+dv)%52;for(var i=0;i<all[pid].length;i++){var o=all[pid][i];if(o.id!==tk.id&&o.pos!==-1&&o.hs===-1&&!o.done&&(START[pid]+o.pos)%52===newAbs) return false;}return true;}
+  return dv-stepsToHome<=5;
+}
+
+function doMv(st,pid,ti,dv){
+  var ns=JSON.parse(JSON.stringify(st)),tk=ns.tokens[pid][ti],cap=null,ext=false,ent=false,hmd=false;
+  if(tk.pos===-1&&dv===6){tk.pos=0;ext=true;ent=true;}
+  else if(tk.hs>=0){tk.hs+=dv;if(tk.hs>=5){tk.hs=5;tk.done=true;hmd=true;}}
+  else{
+    var curAbs=(START[pid]+tk.pos)%52,stepsToHome=0,checkPos=curAbs;
+    while(checkPos!==HOME_ENTRY[pid]){checkPos=(checkPos+1)%52;stepsToHome++;if(stepsToHome>52) break;}
+    stepsToHome+=1;
+    if(dv<stepsToHome){tk.pos=tk.pos+dv;var newAbs=(START[pid]+tk.pos)%52;
+      if(SAFE.indexOf(newAbs)===-1){for(var p=0;p<ns.np;p++){if(p===pid) continue;for(var j=0;j<ns.tokens[p].length;j++){var ot=ns.tokens[p][j];if(ot.pos===-1||ot.hs>=0||ot.done) continue;if((START[p]+ot.pos)%52===newAbs){ot.pos=-1;cap={player:p};ext=true;}}}}
+    }else{tk.hs=dv-stepsToHome;tk.pos=99;if(tk.hs>=5){tk.hs=5;tk.done=true;hmd=true;}}
+  }
+  if(dv===6&&!ent&&tk.pos!==-1&&!hmd) ext=true;
+  if(ns.tokens[pid].every(function(t){return t.done;})){ns.winner=pid;ns.phase=GP.OVER;}
+  return{ns:ns,cap:cap,ext:ext,ent:ent,hmd:hmd};
+}
+
+function getOpts(st){if(!st.dice) return[];var o=[];for(var i=0;i<4;i++) if(canMv(st.tokens[st.cur][i],st.dice,st.tokens)) o.push(i);return o;}
+
+function botPick(st){
+  var opts=getOpts(st);if(opts.length===0) return -1;if(opts.length===1) return opts[0];
+  var scores=opts.map(function(ti){var tk=st.tokens[st.cur][ti],sc=0;if(tk.pos===-1) return 50;var r=doMv(st,st.cur,ti,st.dice);if(r.cap) sc+=80;if(r.hmd) sc+=100;if(tk.hs>=0) sc+=30+tk.hs*10;sc+=tk.pos;return sc;});
+  var best=0;for(var i=1;i<scores.length;i++) if(scores[i]>scores[best]) best=i;return opts[best];
+}
+
+/* ═══════════════ PIN TOKEN ═══════════════ */
+function Pin(props){
+  var tk=props.tk,cs=props.cs,pos=tkPos(tk),pl=PL[tk.player];
+  var x=pos.c*cs+cs/2,y=pos.r*cs+cs/2,R=cs*0.48;
+  if(tk.done) return(<g style={{transform:"translate("+x+"px,"+y+"px)"}}><circle cx={0} cy={0} r={R*0.7} fill={pl.c} opacity={0.5}/><text x={0} y={2} textAnchor="middle" dominantBaseline="middle" fontSize={R*0.8} fill="#FFF">✓</text></g>);
+  return(
+    <g onClick={props.sel?props.onClick:undefined} style={{cursor:props.sel?"pointer":"default",transition:"transform 0.35s cubic-bezier(0.34,1.56,0.64,1)",transform:"translate("+x+"px,"+y+"px)"}}>
+      {props.sel&&<circle cx={0} cy={0} r={R+5} fill="none" stroke="#FF6D00" strokeWidth={2.5} opacity={0.9} style={{animation:"pulse 0.8s ease-in-out infinite"}}/>}
+      <ellipse cx={1.5} cy={R*0.65} rx={R*0.72} ry={R*0.28} fill="rgba(0,0,0,0.18)"/>
+      <defs><radialGradient id={"mr"+tk.id} cx="38%" cy="32%"><stop offset="0%" stopColor="#F5F0E8"/><stop offset="30%" stopColor="#D0C8B0"/><stop offset="100%" stopColor="#807050"/></radialGradient><radialGradient id={"bd"+tk.id} cx="35%" cy="25%"><stop offset="0%" stopColor={pl.lt}/><stop offset="50%" stopColor={pl.c}/><stop offset="100%" stopColor={pl.dk}/></radialGradient></defs>
+      <circle cx={0} cy={0} r={R} fill={"url(#mr"+tk.id+")"}/>
+      <circle cx={0} cy={0} r={R*0.84} fill={"url(#bd"+tk.id+")"}/>
+      <circle cx={0} cy={R*0.05} r={R*0.4} fill="none" stroke="rgba(0,0,0,0.12)" strokeWidth={R*0.12}/>
+      <ellipse cx={-R*0.1} cy={-R*0.18} rx={R*0.36} ry={R*0.26} fill="rgba(255,255,255,0.5)"/>
+      <circle cx={0} cy={-R*0.04} r={R*0.16} fill="rgba(255,255,255,0.6)"/>
+    </g>
+  );
+}
+
+/* ═══════════════ BOARD ═══════════════ */
+function Board(props){
+  var gs=props.gs,cs=props.cs,bsz=15*cs,opts=props.opts,cells=[];
+  for(var row=0;row<15;row++) for(var col=0;col<15;col++){
+    var x=col*cs,y=row*cs,key=row+"_"+col;
+    if(row<6&&col<6){cells.push(<g key={key}><rect x={x} y={y} width={cs} height={cs} fill={PL[0].bg} stroke={PL[0].c} strokeWidth={0.3}/></g>);continue;}
+    if(row<6&&col>8){cells.push(<g key={key}><rect x={x} y={y} width={cs} height={cs} fill={PL[1].bg} stroke={PL[1].c} strokeWidth={0.3}/></g>);continue;}
+    if(row>8&&col>8){cells.push(<g key={key}><rect x={x} y={y} width={cs} height={cs} fill={PL[2].bg} stroke={PL[2].c} strokeWidth={0.3}/></g>);continue;}
+    if(row>8&&col<6){cells.push(<g key={key}><rect x={x} y={y} width={cs} height={cs} fill={PL[3].bg} stroke={PL[3].c} strokeWidth={0.3}/></g>);continue;}
+    if(row>=6&&row<=8&&col>=6&&col<=8){cells.push(<g key={key}><rect x={x} y={y} width={cs} height={cs} fill="#F5F0E8" stroke="#E0D8C8" strokeWidth={0.3}/></g>);continue;}
+    var isHS=null;[0,1,2,3].forEach(function(hp){HP[hp].forEach(function(h){if(h.r===row&&h.c===col) isHS=hp;});});
+    if(isHS!==null){cells.push(<g key={key}><rect x={x} y={y} width={cs} height={cs} fill={PL[isHS].bg} stroke={PL[isHS].c} strokeWidth={0.5}/><rect x={x+2} y={y+2} width={cs-4} height={cs-4} fill={PL[isHS].c} opacity={0.18} rx={2}/></g>);continue;}
+    var tIdx=-1;for(var ti=0;ti<TRACK.length;ti++){if(TRACK[ti].r===row&&TRACK[ti].c===col){tIdx=ti;break;}}
+    if(tIdx>=0){var isSafe=SAFE.indexOf(tIdx)>=0;var sPid=-1;Object.keys(START).forEach(function(pid){if(TRACK[START[pid]]&&TRACK[START[pid]].r===row&&TRACK[START[pid]].c===col) sPid=parseInt(pid);});cells.push(<g key={key}><rect x={x+.5} y={y+.5} width={cs-1} height={cs-1} fill={sPid>=0?PL[sPid].bg:"#FAFAF8"} stroke={isSafe?"#E8A800":"#E0D8C8"} strokeWidth={isSafe?1.5:0.5} rx={1}/>{isSafe&&<text x={x+cs/2} y={y+cs/2+1} textAnchor="middle" dominantBaseline="middle" fontSize={cs*0.35} fill={sPid>=0?PL[sPid].c:"#CCC"} opacity={0.6}>★</text>}</g>);continue;}
+    cells.push(<g key={key}/>);
+  }
+  var cx2=7.5*cs,cy2=7.5*cs,half=1.5*cs;
+  var tokens=[];[0,1,2,3].forEach(function(pid){if(!gs.tokens[pid]) return;gs.tokens[pid].forEach(function(tk){tokens.push(<Pin key={tk.id} tk={tk} cs={cs} sel={opts.indexOf(tk.index)>=0&&tk.player===gs.cur} onClick={function(){props.onTk(tk.player,tk.index);}}/>);});});
+  return(
+    <svg viewBox={"0 0 "+bsz+" "+bsz} style={{width:"100%",maxWidth:bsz,height:"auto",display:"block"}}>
+      <rect width={bsz} height={bsz} fill="#FAFAF8" rx={8}/>
+      {cells}
+      {[{p:0,ox:1,oy:1},{p:1,ox:9,oy:1},{p:2,ox:9,oy:9},{p:3,ox:1,oy:9}].map(function(h){return <rect key={"hb"+h.p} x={h.ox*cs+cs*0.2} y={h.oy*cs+cs*0.2} width={4*cs-cs*0.4} height={4*cs-cs*0.4} rx={8} fill="#FAFAF8" stroke={PL[h.p].c} strokeWidth={2}/>;})}
+      {[0,1,2,3].map(function(pid){return HB[pid].map(function(b,idx){return <circle key={"bc"+pid+idx} cx={b.c*cs+cs/2} cy={b.r*cs+cs/2} r={cs*0.32} fill={PL[pid].c} opacity={0.25} stroke={PL[pid].c} strokeWidth={1.5}/>;});})}
+      <g>{[{p:0,pts:cx2+","+cy2+" "+(cx2-half)+","+(cy2-half)+" "+(cx2-half)+","+(cy2+half)},{p:1,pts:cx2+","+cy2+" "+(cx2-half)+","+(cy2-half)+" "+(cx2+half)+","+(cy2-half)},{p:2,pts:cx2+","+cy2+" "+(cx2+half)+","+(cy2-half)+" "+(cx2+half)+","+(cy2+half)},{p:3,pts:cx2+","+cy2+" "+(cx2-half)+","+(cy2+half)+" "+(cx2+half)+","+(cy2+half)}].map(function(t){return <polygon key={"t"+t.p} points={t.pts} fill={PL[t.p].c} stroke="#FAFAF8" strokeWidth={1.5} opacity={0.8}/>;})}</g>
+      <rect x={0} y={0} width={bsz} height={bsz} rx={8} fill="none" stroke="#D0C8B0" strokeWidth={3}/>
+      {tokens}
+    </svg>
+  );
+}
+
+/* ═══════════════ DICE ═══════════════ */
+function Dice(props){
+  var dm={1:[[50,50]],2:[[30,30],[70,70]],3:[[30,30],[50,50],[70,70]],4:[[30,30],[70,30],[30,70],[70,70]],5:[[30,30],[70,30],[50,50],[30,70],[70,70]],6:[[30,22],[70,22],[30,50],[70,50],[30,78],[70,78]]};
+  var dots=dm[props.val]||dm[1];
+  return(
+    <button onClick={props.onRoll} disabled={props.off} className={props.rolling?"diceAnim":""} style={{
+      width:76,height:76,borderRadius:16,padding:0,
+      border:props.rolling?"3px solid #FF6D00":"2px solid "+(props.off?"#E0D8C8":"#FF6D0055"),
+      background:props.rolling?"linear-gradient(135deg,#FF9800,#F44336)":props.off?"#F0EDE6":"#FAFAF8",
+      cursor:props.off?"not-allowed":"pointer",
+      boxShadow:props.rolling?"0 8px 32px rgba(255,152,0,0.4)":"0 2px 12px rgba(0,0,0,0.08)",
+      transition:"all 0.2s",transform:props.rolling?"scale(1.12) rotate(8deg)":"scale(1)"
+    }}>
+      <svg viewBox="0 0 100 100" style={{width:"100%",height:"100%",display:"block"}}>
+        {dots.map(function(d,i){return <circle key={i} cx={d[0]} cy={d[1]} r={11} fill={props.rolling?"#FFF":props.off?"#C0B8A8":"#FF6D00"}/>;})}</svg>
+    </button>
+  );
+}
+
+/* ═══════════════ LOGO ═══════════════ */
+function Logo(){
+  var letters=[{ch:"L",color:PL[2].c,shadow:PL[2].dk},{ch:"U",color:PL[0].c,shadow:PL[0].dk},{ch:"D",color:PL[1].c,shadow:PL[1].dk},{ch:"O",color:PL[3].c,shadow:PL[3].dk}];
+  return(
+    <div style={{textAlign:"center",marginBottom:4}}>
+      <div style={{fontSize:10,fontWeight:700,color:"#9B8E7E",letterSpacing:5,marginBottom:2}}>ONCHAIN</div>
+      <div style={{display:"flex",justifyContent:"center",gap:4,position:"relative"}}>
+        <div style={{position:"absolute",top:-20,left:"50%",transform:"translateX(-50%)",fontSize:22,filter:"drop-shadow(0 2px 6px rgba(0,0,0,0.1))",animation:"bob 3s ease-in-out infinite"}}>👑</div>
+        {letters.map(function(l,i){return(<div key={i} style={{width:44,height:50,borderRadius:12,background:"linear-gradient(180deg,"+l.color+" 0%,"+l.shadow+" 100%)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:28,fontWeight:900,color:"#FFF",textShadow:"0 2px 0 "+l.shadow,boxShadow:"0 3px 0 "+l.shadow+", 0 6px 20px rgba(0,0,0,0.12)",animation:"bob 2s ease-in-out infinite",animationDelay:i*0.1+"s"}}>{l.ch}</div>);})}
+      </div>
+      <div style={{fontSize:9,fontWeight:600,color:"#B0A090",letterSpacing:3,marginTop:8}}>STAKE · PLAY · WIN</div>
+    </div>
+  );
+}
+
+/* ═══════════════ MODE CARD ═══════════════ */
+function ModeBtn(props){
+  return(<div onClick={function(){sfx.p("click");props.onClick();}} style={{background:"#FFFFFF",border:"1px solid #E8E2D8",borderRadius:16,padding:"16px 10px",cursor:"pointer",boxShadow:"0 2px 8px rgba(0,0,0,0.04)",textAlign:"center",transition:"all 0.15s",flex:props.flex||1,minWidth:0}}>
+    <div style={{fontSize:props.iconSize||28,marginBottom:6}}>{props.icon}</div>
+    <div style={{fontSize:11,fontWeight:800,color:"#2D2A26",letterSpacing:0.5}}>{props.label}</div>
+    {props.sub&&<div style={{fontSize:9,color:"#9B8E7E",fontWeight:500,marginTop:2}}>{props.sub}</div>}
+    {props.players&&<div style={{fontSize:9,color:"#43A047",fontWeight:700,marginTop:4}}>● {props.players}</div>}
+  </div>);
+}
+
+/* ═══════════════ USER PAGE ═══════════════ */
+function UserPage(props){
+  var _s=useState(""),name=_s[0],setName=_s[1];
+  var _c=useState(false),chk=_c[0],setChk=_c[1];
+  var _o=useState(null),ok=_o[0],setOk=_o[1];
+  var _e=useState(""),err=_e[0],setErr=_e[1];
+  var _a=useState(0),av=_a[0],setAv=_a[1];
+  var tm=useRef(null);
+  function check(v){setName(v);setErr("");setOk(null);if(v.length<3){if(v)setErr("Min 3 chars");return;}if(v.length>16){setErr("Max 16");return;}if(!/^[a-zA-Z0-9_]+$/.test(v)){setErr("Letters, numbers, _ only");return;}clearTimeout(tm.current);setChk(true);tm.current=setTimeout(function(){setOk(["admin","ludo","test"].indexOf(v.toLowerCase())===-1);setChk(false);},400);}
+  return(
+    <div style={{minHeight:"100vh",background:"#FAFAF8",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:20,position:"relative",overflow:"hidden"}}>
+      <div style={{position:"absolute",top:0,left:0,right:0,height:220,background:"linear-gradient(135deg,#FFE0B2 0%,#E1BEE7 50%,#BBDEFB 100%)",opacity:0.4}}/>
+      <div style={{position:"relative",maxWidth:380,width:"100%",textAlign:"center"}}>
+        <Logo/>
+        <div style={{marginTop:24,background:"#FFFFFF",borderRadius:24,padding:"28px 24px",border:"1px solid #E8E2D8",boxShadow:"0 4px 24px rgba(0,0,0,0.06)"}}>
+          <div style={{fontSize:15,fontWeight:700,color:"#2D2A26",marginBottom:4}}>Choose Your Identity</div>
+          <div style={{fontSize:11,color:"#43A047",fontWeight:700,marginBottom:14}}>🎁 Get {SIGNUP_BONUS.toLocaleString()} MON signup bonus!</div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:6,justifyContent:"center",marginBottom:18}}>
+            {AVS.map(function(a,i){return <div key={i} onClick={function(){sfx.p("click");setAv(i);}} style={{width:38,height:38,borderRadius:"50%",background:av===i?"#FFF3E0":"#F5F2ED",border:"2px solid "+(av===i?"#FF6D00":"transparent"),display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,cursor:"pointer",transition:"all 0.15s"}}>{a}</div>;})}
+          </div>
+          <div style={{position:"relative",marginBottom:10}}>
+            <span style={{position:"absolute",left:14,top:"50%",transform:"translateY(-50%)",color:"#9B8E7E",fontSize:14,fontWeight:700}}>@</span>
+            <input value={name} onChange={function(e){check(e.target.value);}} placeholder="username" maxLength={16} onKeyDown={function(e){if(e.key==="Enter"&&ok)props.onClaim(name,AVS[av]);}} style={{width:"100%",padding:"13px 40px 13px 32px",borderRadius:14,background:"#F5F2ED",border:"1.5px solid "+(err?"#E5393533":ok?"#43A04733":"#E8E2D8"),color:"#2D2A26",fontSize:15,fontWeight:600,outline:"none",boxSizing:"border-box"}}/>
+            <div style={{position:"absolute",right:14,top:"50%",transform:"translateY(-50%)"}}>
+              {chk&&<div style={{width:16,height:16,border:"2px solid #FF6D00",borderTopColor:"transparent",borderRadius:"50%",animation:"spin .5s linear infinite"}}/>}
+              {!chk&&ok===true&&<span style={{color:"#43A047",fontWeight:900,fontSize:16}}>✓</span>}
+              {!chk&&ok===false&&<span style={{color:"#E53935",fontSize:16}}>✕</span>}
+            </div>
+          </div>
+          <div style={{minHeight:16,marginBottom:12,fontSize:11,fontWeight:600}}>
+            {err&&<span style={{color:"#E53935"}}>{err}</span>}
+            {!chk&&ok===false&&<span style={{color:"#E53935"}}>Taken!</span>}
+            {!chk&&ok===true&&<span style={{color:"#43A047"}}>Available!</span>}
+          </div>
+          <button onClick={function(){if(ok) props.onClaim(name,AVS[av]);}} disabled={!ok} style={{width:"100%",padding:14,borderRadius:14,border:"none",background:ok?"linear-gradient(135deg,#FF6D00,#FF8F00)":"#E8E2D8",color:ok?"#FFF":"#B0A090",fontSize:15,fontWeight:800,cursor:ok?"pointer":"not-allowed",boxShadow:ok?"0 4px 16px rgba(255,109,0,0.25)":"none"}}>CLAIM & PLAY</button>
+          <div style={{marginTop:14,paddingTop:14,borderTop:"1px solid #F0EDE6"}}>
+            <button onClick={function(){sfx.p("click");props.onClaim("Player",AVS[av]);}} style={{width:"100%",padding:11,borderRadius:12,border:"1px solid #E8E2D8",background:"transparent",color:"#9B8E7E",fontSize:12,fontWeight:700,cursor:"pointer"}}>🔐 Login with Privy</button>
+          </div>
+        </div>
+        <div style={{marginTop:12,padding:"6px 14px",borderRadius:10,background:"#EDE7F6",border:"1px solid #B39DDB",display:"inline-flex",alignItems:"center",gap:6}}>
+          <span style={{fontSize:10,fontWeight:800,color:"#5E35B1"}}>⟠ Monad Testnet</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════ HOME PAGE ═══════════════ */
+function HomePage(props){
+  var onlineCount=useMemo(function(){return getOnlineCount();},[]);
+  var _showBonus=useState(true),showBonus=_showBonus[0],setShowBonus=_showBonus[1];
+  useEffect(function(){if(showBonus){var t=setTimeout(function(){setShowBonus(false);},3500);return function(){clearTimeout(t);};};},[showBonus]);
+  return(
+    <div style={{minHeight:"100vh",background:"#FAFAF8",position:"relative",overflow:"hidden"}}>
+      <div style={{position:"absolute",top:0,left:0,right:0,height:200,background:"linear-gradient(135deg,#FFE0B2 0%,#F3E5F5 50%,#E3F2FD 100%)",opacity:0.5}}/>
+      {showBonus&&<div style={{position:"fixed",top:20,left:"50%",transform:"translateX(-50%)",zIndex:999,background:"linear-gradient(135deg,#43A047,#2E7D32)",color:"#FFF",padding:"12px 24px",borderRadius:16,fontSize:14,fontWeight:800,boxShadow:"0 8px 32px rgba(67,160,71,0.35)",animation:"pop 0.3s ease-out",display:"flex",alignItems:"center",gap:8}}>🎉 Welcome! {SIGNUP_BONUS.toLocaleString()} MON credited!</div>}
+      <div style={{position:"relative",zIndex:1,padding:"16px 16px 32px",maxWidth:420,margin:"0 auto"}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:20,padding:"10px 14px",borderRadius:16,background:"#FFFFFF",border:"1px solid #E8E2D8",boxShadow:"0 2px 8px rgba(0,0,0,0.04)"}}>
+          <div style={{display:"flex",alignItems:"center",gap:10}}>
+            <div style={{width:38,height:38,borderRadius:12,background:"#F5F2ED",border:"2px solid #FF6D00",display:"flex",alignItems:"center",justifyContent:"center",fontSize:20}}>{props.avatar}</div>
+            <div>
+              <div style={{fontSize:13,fontWeight:800,color:"#2D2A26"}}>@{props.user}</div>
+              <div style={{fontSize:10,color:"#9B8E7E",fontWeight:600}}>💰 {props.balance.toLocaleString()} MON</div>
+            </div>
+          </div>
+          <div style={{display:"flex",gap:6,alignItems:"center"}}>
+            <div style={{padding:"4px 8px",borderRadius:8,background:"#EDE7F6",border:"1px solid #B39DDB",fontSize:9,color:"#5E35B1",fontWeight:800}}>⟠ MONAD</div>
+            <button onClick={function(){props.setSound(!props.sound);}} style={{width:32,height:32,borderRadius:10,background:"#F5F2ED",border:"1px solid #E8E2D8",cursor:"pointer",fontSize:13,display:"flex",alignItems:"center",justifyContent:"center",color:"#9B8E7E"}}>{props.sound?"🔊":"🔇"}</button>
+          </div>
+        </div>
+        <div style={{marginBottom:24,marginTop:8}}><Logo/>
+          <div style={{display:"flex",justifyContent:"center",gap:5,marginTop:8}}>
+            {[PL[2],PL[0],null,PL[1],PL[3]].map(function(p,i){if(!p) return <div key={i} style={{width:26,height:26,borderRadius:8,background:"#FFF",border:"1.5px solid #E0D8C8",display:"flex",alignItems:"center",justifyContent:"center",fontSize:12}}>🎲</div>;return <div key={i} style={{width:26,height:26,borderRadius:"50%",background:"linear-gradient(135deg,"+p.lt+","+p.dk+")",boxShadow:"0 2px 6px rgba(0,0,0,0.1)"}}><div style={{width:9,height:9,borderRadius:"50%",background:"rgba(255,255,255,0.5)",margin:"6px auto"}}/></div>;})}
+          </div>
+        </div>
+        <div style={{display:"flex",gap:10,marginBottom:10}}>
+          <ModeBtn icon="🌍" label="ONLINE" sub="Play for MON" players={String(onlineCount)} onClick={function(){props.onMode("online");}}/>
+          <ModeBtn icon="⚔️" label="TEAM UP" sub="Challenge top players" onClick={function(){props.onMode("team");}}/>
+          <ModeBtn icon="❤️" label="FRIENDS" sub="Invite by username" onClick={function(){props.onMode("friends");}}/>
+        </div>
+        <div style={{display:"flex",gap:10,marginBottom:20}}>
+          <ModeBtn icon="🤖" label="COMPUTER" sub="vs AI Bot (Free)" onClick={function(){props.onMode("computer");}}/>
+          <ModeBtn icon="🏆" label="TOURNAMENT" sub="Win big prizes" onClick={function(){props.onMode("tournament");}}/>
+        </div>
+        <div style={{display:"flex",gap:8,marginBottom:20}}>
+          {[{l:"Matches",v:String(props.totalMatches),c:"#1E88E5"},{l:"Won",v:props.totalWon.toLocaleString()+" M",c:"#FF6D00"},{l:"Online",v:String(onlineCount),c:"#43A047"}].map(function(s,i){return <div key={i} style={{flex:1,padding:"12px 8px",borderRadius:14,background:"#FFFFFF",border:"1px solid #E8E2D8",textAlign:"center",boxShadow:"0 1px 4px rgba(0,0,0,0.03)"}}><div style={{fontSize:16,fontWeight:900,color:s.c}}>{s.v}</div><div style={{fontSize:9,color:"#9B8E7E",fontWeight:600,letterSpacing:1,marginTop:2}}>{s.l.toUpperCase()}</div></div>;})}
+        </div>
+        <div style={{display:"flex",gap:10}}>
+          <div onClick={function(){sfx.p("click");props.onLB();}} style={{flex:1,padding:"14px",borderRadius:16,background:"#FFF",border:"1px solid #E8E2D8",cursor:"pointer",display:"flex",alignItems:"center",gap:10,boxShadow:"0 1px 4px rgba(0,0,0,0.03)"}}>
+            <span style={{fontSize:22}}>🏅</span><div><div style={{fontSize:12,fontWeight:800,color:"#2D2A26"}}>Leaderboard</div><div style={{fontSize:9,color:"#9B8E7E"}}>Top 100</div></div>
+          </div>
+          <div onClick={function(){sfx.p("click");props.onInv();}} style={{flex:1,padding:"14px",borderRadius:16,background:"#FFF",border:"1px solid #E8E2D8",cursor:"pointer",display:"flex",alignItems:"center",gap:10,boxShadow:"0 1px 4px rgba(0,0,0,0.03)"}}>
+            <span style={{fontSize:22}}>👥</span><div><div style={{fontSize:12,fontWeight:800,color:"#2D2A26"}}>Invite</div><div style={{fontSize:9,color:"#9B8E7E"}}>@username</div></div>
+          </div>
+        </div>
+        <div style={{textAlign:"center",marginTop:24,fontSize:10,color:"#C0B8A8",fontWeight:500,letterSpacing:2}}>POWERED BY MONAD · BUILT ONCHAIN</div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════ ONLINE MODAL ═══════════════ */
+function OnlineModal(props){
+  var _np=useState(4),np=_np[0],setNp=_np[1];
+  var _pool=useState(0),pool=_pool[0],setPool=_pool[1];
+  var _searching=useState(false),searching=_searching[0],setSearching=_searching[1];
+  var onlineCount=useMemo(function(){return getOnlineCount();},[]);
+  var p=POOLS[pool];
+  var prizeInfo=np===4?"1st: "+p.prize4[0]+" MON · 2nd: "+p.prize4[1]+" MON":"Winner: "+p.prize2[0]+" MON";
+  var canAfford=props.balance>=p.entry;
+  function go(){if(!canAfford) return;setSearching(true);sfx.p("match");setTimeout(function(){setSearching(false);props.onStart(np,false,p.entry);},2500);}
+  return(
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.25)",backdropFilter:"blur(12px)",zIndex:200,display:"flex",alignItems:"center",justifyContent:"center",padding:20}} onClick={props.onClose}>
+      <div onClick={function(e){e.stopPropagation();}} style={{width:"100%",maxWidth:400,background:"#FFFFFF",borderRadius:28,padding:"28px 24px",border:"1px solid #E8E2D8",boxShadow:"0 20px 60px rgba(0,0,0,0.12)",animation:"pop 0.3s ease-out"}}>
+        <div style={{textAlign:"center",marginBottom:16}}>
+          <div style={{fontSize:20,fontWeight:800,color:"#2D2A26"}}>🌍 Online Match</div>
+          <div style={{fontSize:11,color:"#43A047",fontWeight:600,marginTop:4}}>{onlineCount} players online</div>
+          <div style={{fontSize:11,color:"#FF6D00",fontWeight:700,marginTop:2}}>Balance: {props.balance.toLocaleString()} MON</div>
+        </div>
+        {searching?<div style={{textAlign:"center",padding:20}}><div style={{width:40,height:40,border:"3px solid #FF6D00",borderTopColor:"transparent",borderRadius:"50%",animation:"spin 0.8s linear infinite",margin:"0 auto 10px"}}/><div style={{fontSize:13,color:"#9B8E7E"}}>Finding opponents...</div></div>:<div>
+          <div style={{fontSize:11,fontWeight:700,color:"#9B8E7E",letterSpacing:2,marginBottom:8}}>PLAYERS</div>
+          <div style={{display:"flex",gap:10,marginBottom:16}}>{[2,4].map(function(n){return <button key={n} onClick={function(){sfx.p("click");setNp(n);}} style={{flex:1,padding:14,borderRadius:14,border:"2px solid "+(np===n?"#FF6D00":"#E8E2D8"),background:np===n?"#FFF3E0":"#F5F2ED",color:np===n?"#FF6D00":"#9B8E7E",fontSize:20,fontWeight:900,cursor:"pointer"}}>{n}P</button>;})}</div>
+          <div style={{fontSize:11,fontWeight:700,color:"#9B8E7E",letterSpacing:2,marginBottom:8}}>POOL / ENTRY FEE</div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:10}}>{POOLS.map(function(pl,i){return <button key={i} onClick={function(){sfx.p("click");setPool(i);}} style={{padding:"10px 14px",borderRadius:12,border:"2px solid "+(pool===i?"#FF6D00":"#E8E2D8"),background:pool===i?"#FFF3E0":"#F5F2ED",color:pool===i?"#FF6D00":"#9B8E7E",fontSize:12,fontWeight:800,cursor:"pointer",minWidth:55}}>{pl.label}</button>;})}</div>
+          <div style={{background:"#F5F2ED",borderRadius:12,padding:"10px 14px",marginBottom:16,textAlign:"center"}}>
+            <div style={{fontSize:10,color:"#9B8E7E",fontWeight:600,letterSpacing:1,marginBottom:4}}>PRIZE DISTRIBUTION</div>
+            <div style={{fontSize:13,fontWeight:800,color:"#2D2A26"}}>{prizeInfo}</div>
+            <div style={{fontSize:9,color:"#9B8E7E",marginTop:2}}>10% platform fee deducted</div>
+          </div>
+          <button onClick={go} disabled={!canAfford} style={{width:"100%",padding:15,borderRadius:16,border:"none",background:canAfford?"linear-gradient(135deg,#FF6D00,#FF8F00)":"#E8E2D8",color:canAfford?"#FFF":"#B0A090",fontSize:16,fontWeight:800,cursor:canAfford?"pointer":"not-allowed",boxShadow:canAfford?"0 4px 20px rgba(255,109,0,0.3)":"none"}}>{canAfford?"PAY "+p.label+" & PLAY":"Not enough MON"}</button>
+          <button onClick={props.onClose} style={{width:"100%",marginTop:10,padding:10,borderRadius:12,border:"none",background:"transparent",color:"#9B8E7E",fontSize:12,fontWeight:600,cursor:"pointer"}}>Cancel</button>
+        </div>}
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════ FRIENDS MODAL ═══════════════ */
+function FriendsModal(props){
+  var _q=useState(""),q=_q[0],setQ=_q[1];
+  var _np=useState(2),np=_np[0],setNp=_np[1];
+  var _inv=useState([]),inv=_inv[0],setInv=_inv[1];
+  var _wait=useState(false),wait=_wait[0],setWait=_wait[1];
+  var res=useMemo(function(){return q.length>=2?MLB.filter(function(u){return u.name.toLowerCase().indexOf(q.toLowerCase())>=0;}).slice(0,5):[];},[q]);
+  function go(){if(inv.length===0) return;setWait(true);sfx.p("match");setTimeout(function(){setWait(false);props.onStart(np,false,0);},2000);}
+  return(
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.25)",backdropFilter:"blur(12px)",zIndex:200,display:"flex",alignItems:"center",justifyContent:"center",padding:20}} onClick={props.onClose}>
+      <div onClick={function(e){e.stopPropagation();}} style={{width:"100%",maxWidth:400,background:"#FFFFFF",borderRadius:28,padding:"24px 20px",border:"1px solid #E8E2D8",boxShadow:"0 20px 60px rgba(0,0,0,0.12)",animation:"pop 0.3s ease-out",maxHeight:"80vh",overflowY:"auto"}}>
+        <div style={{fontSize:20,fontWeight:800,color:"#2D2A26",textAlign:"center",marginBottom:14}}>❤️ Play with Friends</div>
+        {wait?<div style={{textAlign:"center",padding:20}}><div style={{width:40,height:40,border:"3px solid #FF6D00",borderTopColor:"transparent",borderRadius:"50%",animation:"spin 0.8s linear infinite",margin:"0 auto 10px"}}/><div style={{fontSize:13,color:"#9B8E7E"}}>Waiting for {inv.join(", ")}...</div></div>:<div>
+          <div style={{fontSize:11,fontWeight:700,color:"#9B8E7E",letterSpacing:2,marginBottom:8}}>PLAYERS</div>
+          <div style={{display:"flex",gap:10,marginBottom:14}}>{[2,4].map(function(n){return <button key={n} onClick={function(){sfx.p("click");setNp(n);setInv([]);}} style={{flex:1,padding:12,borderRadius:14,border:"2px solid "+(np===n?"#FF6D00":"#E8E2D8"),background:np===n?"#FFF3E0":"#F5F2ED",color:np===n?"#FF6D00":"#9B8E7E",fontSize:18,fontWeight:900,cursor:"pointer"}}>{n}P</button>;})}</div>
+          <div style={{fontSize:11,fontWeight:700,color:"#9B8E7E",letterSpacing:2,marginBottom:8}}>INVITE ({inv.length}/{np-1})</div>
+          <input value={q} onChange={function(e){setQ(e.target.value);}} placeholder="Search @username..." style={{width:"100%",padding:"12px 16px",borderRadius:14,background:"#F5F2ED",border:"1px solid #E8E2D8",color:"#2D2A26",fontSize:14,fontWeight:600,outline:"none",boxSizing:"border-box",marginBottom:8}}/>
+          {inv.length>0&&<div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:10}}>{inv.map(function(n){return <div key={n} style={{display:"flex",alignItems:"center",gap:4,padding:"4px 10px",borderRadius:20,background:"#E8F5E9",border:"1px solid #43A04733"}}><span style={{fontSize:11,fontWeight:700,color:"#2D2A26"}}>@{n}</span><span onClick={function(){setInv(inv.filter(function(x){return x!==n;}));}} style={{cursor:"pointer",fontSize:12,color:"#E53935",fontWeight:900}}>×</span></div>;})}</div>}
+          <div style={{maxHeight:180,overflowY:"auto",marginBottom:14}}>{res.map(function(u){var added=inv.indexOf(u.name)>=0;var full=inv.length>=np-1;return <div key={u.name} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 4px",borderBottom:"1px solid #F0EDE6"}}><div style={{width:30,height:30,borderRadius:"50%",background:"#F5F2ED",display:"flex",alignItems:"center",justifyContent:"center",fontSize:14}}>{u.avatar}</div><div style={{flex:1}}><div style={{fontSize:12,fontWeight:700,color:"#2D2A26"}}>@{u.name}</div><div style={{fontSize:9,color:u.online?"#43A047":"#9B8E7E"}}>{u.online?"● Online":"○ Offline"}</div></div><button onClick={function(){if(!added&&!full){sfx.p("click");setInv(inv.concat([u.name]));setQ("");}}} disabled={added||full} style={{padding:"5px 12px",borderRadius:8,border:"none",background:added?"#E8F5E9":full?"#F5F2ED":"linear-gradient(135deg,#FF6D00,#FF8F00)",color:added?"#43A047":full?"#C0B8A8":"#FFF",fontSize:10,fontWeight:700,cursor:added||full?"default":"pointer"}}>{added?"Added ✓":"Add"}</button></div>;})}</div>
+          <button onClick={go} disabled={inv.length===0} style={{width:"100%",padding:15,borderRadius:16,border:"none",background:inv.length>0?"linear-gradient(135deg,#FF6D00,#FF8F00)":"#E8E2D8",color:inv.length>0?"#FFF":"#B0A090",fontSize:16,fontWeight:800,cursor:inv.length>0?"pointer":"not-allowed"}}>CREATE ROOM</button>
+          <button onClick={props.onClose} style={{width:"100%",marginTop:8,padding:8,borderRadius:12,border:"none",background:"transparent",color:"#9B8E7E",fontSize:12,fontWeight:600,cursor:"pointer"}}>Cancel</button>
+        </div>}
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════ TEAM UP MODAL ═══════════════ */
+function TeamModal(props){
+  var _np=useState(4),np=_np[0],setNp=_np[1];
+  var _sel=useState([]),sel=_sel[0],setSel=_sel[1];
+  var _wait=useState(false),wait=_wait[0],setWait=_wait[1];
+  var topPlayers=useMemo(function(){return MLB.slice(0,20);},[]);
+  function go(){setWait(true);sfx.p("match");setTimeout(function(){setWait(false);props.onStart(np,false,0);},2000);}
+  return(
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.25)",backdropFilter:"blur(12px)",zIndex:200,display:"flex",alignItems:"center",justifyContent:"center",padding:20}} onClick={props.onClose}>
+      <div onClick={function(e){e.stopPropagation();}} style={{width:"100%",maxWidth:400,background:"#FFFFFF",borderRadius:28,padding:"24px 20px",border:"1px solid #E8E2D8",boxShadow:"0 20px 60px rgba(0,0,0,0.12)",animation:"pop 0.3s ease-out",maxHeight:"80vh",overflowY:"auto"}}>
+        <div style={{fontSize:20,fontWeight:800,color:"#2D2A26",textAlign:"center",marginBottom:4}}>⚔️ Team Up</div>
+        <div style={{fontSize:11,color:"#9B8E7E",textAlign:"center",marginBottom:14}}>Challenge top leaderboard players</div>
+        {wait?<div style={{textAlign:"center",padding:20}}><div style={{width:40,height:40,border:"3px solid #FF6D00",borderTopColor:"transparent",borderRadius:"50%",animation:"spin 0.8s linear infinite",margin:"0 auto 10px"}}/><div style={{fontSize:13,color:"#9B8E7E"}}>Sending challenges...</div></div>:<div>
+          <div style={{display:"flex",gap:10,marginBottom:14}}>{[2,4].map(function(n){return <button key={n} onClick={function(){sfx.p("click");setNp(n);setSel([]);}} style={{flex:1,padding:12,borderRadius:14,border:"2px solid "+(np===n?"#FF6D00":"#E8E2D8"),background:np===n?"#FFF3E0":"#F5F2ED",color:np===n?"#FF6D00":"#9B8E7E",fontSize:18,fontWeight:900,cursor:"pointer"}}>{n}P</button>;})}</div>
+          <div style={{fontSize:11,fontWeight:700,color:"#9B8E7E",letterSpacing:2,marginBottom:8}}>SELECT ({sel.length}/{np-1})</div>
+          <div style={{maxHeight:220,overflowY:"auto",marginBottom:14,background:"#F5F2ED",borderRadius:14,padding:4}}>{topPlayers.map(function(p){var picked=sel.indexOf(p.name)>=0;var full=sel.length>=np-1;return <div key={p.name} onClick={function(){if(picked){setSel(sel.filter(function(x){return x!==p.name;}));}else if(!full){sfx.p("click");setSel(sel.concat([p.name]));}}} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 10px",borderRadius:10,background:picked?"#FFF3E0":"transparent",cursor:picked||!full?"pointer":"default",marginBottom:2}}><div style={{width:18,fontSize:10,fontWeight:900,color:"#FF6D00"}}>#{p.rank}</div><div style={{width:26,height:26,borderRadius:"50%",background:"#FFF",display:"flex",alignItems:"center",justifyContent:"center",fontSize:12}}>{p.avatar}</div><div style={{flex:1,fontSize:12,fontWeight:700,color:"#2D2A26"}}>{p.name}</div><div style={{fontSize:10,color:"#9B8E7E"}}>{p.wins}W</div>{picked&&<span style={{color:"#FF6D00",fontWeight:900}}>✓</span>}</div>;})}</div>
+          <button onClick={go} disabled={sel.length===0} style={{width:"100%",padding:15,borderRadius:16,border:"none",background:sel.length>0?"linear-gradient(135deg,#FF6D00,#FF8F00)":"#E8E2D8",color:sel.length>0?"#FFF":"#B0A090",fontSize:16,fontWeight:800,cursor:sel.length>0?"pointer":"not-allowed"}}>CHALLENGE</button>
+          <button onClick={props.onClose} style={{width:"100%",marginTop:8,padding:8,borderRadius:12,border:"none",background:"transparent",color:"#9B8E7E",fontSize:12,fontWeight:600,cursor:"pointer"}}>Cancel</button>
+        </div>}
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════ SIMPLE MODAL ═══════════════ */
+function SimpleModal(props){
+  var title={computer:"🤖 vs Computer",tournament:"🏆 Tournament"}[props.mode];
+  var _np=useState(4),np=_np[0],setNp=_np[1];
+  return(
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.25)",backdropFilter:"blur(12px)",zIndex:200,display:"flex",alignItems:"center",justifyContent:"center",padding:20}} onClick={props.onClose}>
+      <div onClick={function(e){e.stopPropagation();}} style={{width:"100%",maxWidth:380,background:"#FFFFFF",borderRadius:28,padding:"28px 24px",border:"1px solid #E8E2D8",boxShadow:"0 20px 60px rgba(0,0,0,0.12)",animation:"pop 0.3s ease-out"}}>
+        <div style={{fontSize:20,fontWeight:800,color:"#2D2A26",textAlign:"center",marginBottom:18}}>{title}</div>
+        <div style={{display:"flex",gap:10,marginBottom:18}}>{[2,4].map(function(n){return <button key={n} onClick={function(){sfx.p("click");setNp(n);}} style={{flex:1,padding:14,borderRadius:14,border:"2px solid "+(np===n?"#FF6D00":"#E8E2D8"),background:np===n?"#FFF3E0":"#F5F2ED",color:np===n?"#FF6D00":"#9B8E7E",fontSize:20,fontWeight:900,cursor:"pointer"}}>{n}P</button>;})}</div>
+        <div style={{display:"flex",justifyContent:"center",gap:10,marginBottom:18}}>{Array.from({length:np},function(_,i){return <div key={i} style={{width:40,height:40,borderRadius:"50%",background:"linear-gradient(135deg,"+PL[i].lt+","+PL[i].dk+")",display:"flex",alignItems:"center",justifyContent:"center",boxShadow:"0 3px 10px rgba(0,0,0,0.12)"}}><div style={{width:14,height:14,borderRadius:"50%",background:"rgba(255,255,255,0.5)"}}/></div>;})}</div>
+        {props.mode==="computer"&&<div style={{textAlign:"center",fontSize:11,color:"#43A047",fontWeight:700,marginBottom:14}}>🆓 Free — no MON deducted</div>}
+        <button onClick={function(){props.onStart(np,props.mode==="computer",0);}} style={{width:"100%",padding:15,borderRadius:16,border:"none",background:"linear-gradient(135deg,#FF6D00,#FF8F00)",color:"#FFF",fontSize:16,fontWeight:800,cursor:"pointer",boxShadow:"0 4px 20px rgba(255,109,0,0.3)"}}>{props.mode==="computer"?"START vs BOT":"ENTER TOURNAMENT"}</button>
+        <button onClick={props.onClose} style={{width:"100%",marginTop:10,padding:10,borderRadius:12,border:"none",background:"transparent",color:"#9B8E7E",fontSize:12,fontWeight:600,cursor:"pointer"}}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════ INVITE MODAL ═══════════════ */
+function InvModal(props){
+  var _q=useState(""),q=_q[0],setQ=_q[1];
+  var _s=useState([]),sent=_s[0],setSent=_s[1];
+  var res=useMemo(function(){return q.length>=2?MLB.filter(function(u){return u.name.toLowerCase().indexOf(q.toLowerCase())>=0;}).slice(0,6):[];},[q]);
+  return(
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.2)",backdropFilter:"blur(8px)",zIndex:200,display:"flex",alignItems:"flex-end",justifyContent:"center"}} onClick={props.onClose}>
+      <div onClick={function(e){e.stopPropagation();}} style={{width:"100%",maxWidth:420,background:"#FFFFFF",borderRadius:"28px 28px 0 0",padding:"20px 24px 36px",maxHeight:"70vh",display:"flex",flexDirection:"column",border:"1px solid #E8E2D8",animation:"slideUp .3s ease-out"}}>
+        <div style={{width:36,height:4,borderRadius:2,background:"#E0D8C8",margin:"0 auto 16px"}}/>
+        <div style={{fontSize:18,fontWeight:800,color:"#2D2A26",marginBottom:12}}>👥 Invite Friends</div>
+        <input value={q} onChange={function(e){setQ(e.target.value);}} placeholder="Search @username..." style={{width:"100%",padding:"12px 16px",borderRadius:14,background:"#F5F2ED",border:"1px solid #E8E2D8",color:"#2D2A26",fontSize:14,fontWeight:600,outline:"none",boxSizing:"border-box",marginBottom:12}}/>
+        <div style={{flex:1,overflowY:"auto"}}>{res.map(function(u){var done=sent.indexOf(u.name)>=0;return <div key={u.name} style={{display:"flex",alignItems:"center",gap:10,padding:"10px 4px",borderBottom:"1px solid #F0EDE6"}}><div style={{width:34,height:34,borderRadius:"50%",background:"#F5F2ED",border:"1px solid #E8E2D8",display:"flex",alignItems:"center",justifyContent:"center",fontSize:16}}>{u.avatar}</div><div style={{flex:1}}><div style={{fontSize:13,fontWeight:700,color:"#2D2A26"}}>@{u.name}</div><div style={{fontSize:10,color:"#9B8E7E"}}>{u.wins}W</div></div><button onClick={function(){sfx.p("click");setSent(function(p){return p.concat([u.name]);});}} disabled={done} style={{padding:"6px 14px",borderRadius:10,border:"none",background:done?"#E8F5E9":"linear-gradient(135deg,#FF6D00,#FF8F00)",color:done?"#43A047":"#FFF",fontSize:11,fontWeight:700,cursor:done?"default":"pointer"}}>{done?"Sent ✓":"Invite"}</button></div>;})}
+          {q.length<2&&<div style={{textAlign:"center",padding:28}}><div style={{fontSize:28,marginBottom:8}}>👥</div><p style={{fontSize:12,color:"#9B8E7E"}}>Type to search</p></div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════ LEADERBOARD ═══════════════ */
+function LBPage(props){
+  var _t=useState("wins"),tab=_t[0],setTab=_t[1];
+  var sorted=useMemo(function(){var d=MLB.slice();if(tab==="wins") d.sort(function(a,b){return b.wins-a.wins;});else d.sort(function(a,b){return b.mon-a.mon;});return d.map(function(x,i){return Object.assign({},x,{rank:i+1});});},[tab]);
+  var pod=[sorted[1],sorted[0],sorted[2]];var medals=["🥈","🥇","🥉"];var mC=["#9E9E9E","#FFD600","#BF6B24"];
+  return(
+    <div style={{minHeight:"100vh",background:"#FAFAF8",padding:16,maxWidth:420,margin:"0 auto"}}>
+      <div style={{position:"fixed",top:0,left:0,right:0,height:160,background:"linear-gradient(135deg,#FFE0B2,#F3E5F5,#E3F2FD)",opacity:0.4,zIndex:0}}/>
+      <div style={{position:"relative",zIndex:1}}>
+        <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:18}}>
+          <button onClick={function(){sfx.p("click");props.onBack();}} style={{padding:"8px 14px",borderRadius:12,background:"#FFF",border:"1px solid #E8E2D8",color:"#9B8E7E",cursor:"pointer",fontSize:14,fontWeight:600}}>←</button>
+          <div style={{fontSize:20,fontWeight:800,color:"#2D2A26"}}>🏆 Leaderboard</div>
+        </div>
+        <div style={{display:"flex",gap:4,marginBottom:16,background:"#F5F2ED",borderRadius:14,padding:4}}>
+          {[{id:"wins",l:"🏅 Wins"},{id:"mon",l:"💰 MON"}].map(function(t){return <button key={t.id} onClick={function(){sfx.p("click");setTab(t.id);}} style={{flex:1,padding:"9px",borderRadius:11,border:"none",background:tab===t.id?"#FFFFFF":"transparent",color:tab===t.id?"#2D2A26":"#9B8E7E",fontSize:12,fontWeight:700,cursor:"pointer",boxShadow:tab===t.id?"0 1px 4px rgba(0,0,0,0.06)":"none"}}>{t.l}</button>;})}
+        </div>
+        <div style={{display:"flex",gap:8,marginBottom:16,alignItems:"flex-end",justifyContent:"center"}}>
+          {pod.map(function(p,i){var h=[100,120,88];return <div key={i} style={{flex:1,maxWidth:115,padding:"12px 8px",textAlign:"center",minHeight:h[i],display:"flex",flexDirection:"column",justifyContent:"center",alignItems:"center",background:"#FFFFFF",borderRadius:20,border:"1.5px solid "+mC[i]+"44",boxShadow:"0 2px 8px rgba(0,0,0,0.04)"}}><div style={{fontSize:22}}>{medals[i]}</div><div style={{width:36,height:36,borderRadius:"50%",background:"#F5F2ED",border:"2px solid "+mC[i],display:"flex",alignItems:"center",justifyContent:"center",fontSize:17}}>{p.avatar}</div><div style={{fontSize:11,fontWeight:800,color:"#2D2A26",marginTop:4}}>{p.name}</div><div style={{fontSize:11,fontWeight:700,color:mC[i]}}>{tab==="wins"?p.wins+"W":p.mon.toLocaleString()+" M"}</div></div>;})}
+        </div>
+        <div style={{background:"#FFFFFF",borderRadius:20,overflow:"hidden",maxHeight:360,overflowY:"auto",border:"1px solid #E8E2D8"}}>
+          {sorted.slice(3).map(function(p){return <div key={p.rank} style={{display:"flex",alignItems:"center",gap:10,padding:"10px 14px",borderBottom:"1px solid #F0EDE6"}}><div style={{width:22,fontSize:11,fontWeight:900,color:p.rank<=10?"#FF6D00":"#C0B8A8",textAlign:"right"}}>{p.rank}</div><div style={{width:28,height:28,borderRadius:"50%",background:"#F5F2ED",display:"flex",alignItems:"center",justifyContent:"center",fontSize:13}}>{p.avatar}</div><div style={{flex:1,fontSize:12,fontWeight:700,color:"#2D2A26"}}>{p.name}</div><div style={{fontSize:11,fontWeight:600,color:"#9B8E7E"}}>{tab==="wins"?p.wins+"W":p.mon.toLocaleString()+" M"}</div></div>;})}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════ GAME PAGE ═══════════════ */
+function GamePage(props){
+  var gs=props.gs,setGs=props.setGs,opts=props.opts,setOpts=props.setOpts;
+  var msg=props.msg,setMsg=props.setMsg,rolling=props.rolling,setRolling=props.setRolling;
+  var cs=useMemo(function(){if(typeof window==="undefined") return 24;return Math.floor(Math.min(window.innerWidth-24,400)/15);},[]);
+  var cp=PL[gs.cur];
+  var botTimerRef=useRef(null);
+
+  var clickTk=useCallback(function(pid,ti){
+    if(gs.phase!==GP.MOVING||pid!==gs.cur||opts.indexOf(ti)===-1) return;
+    var r=doMv(gs,pid,ti,gs.dice);
+    if(r.cap) sfx.p("capture"); else if(r.hmd) sfx.p("home"); else if(r.ent) sfx.p("enter"); else sfx.p("move");
+    r.ns.log=gs.log.concat([{p:pid,a:"rolled "+gs.dice+(r.cap?" captured!":"")}]);
+    if(r.ns.phase===GP.OVER){sfx.p("win");setMsg("🏆 "+PL[r.ns.winner].name+" wins!");props.setConf(true);setOpts([]);setGs(r.ns);if(props.onWin) props.onWin(r.ns.winner);return;}
+    if(r.ext){r.ns.phase=GP.ROLLING;r.ns.dice=null;setMsg(PL[pid].name+" again!");}
+    else{sfx.p("turn");r.ns.cur=(pid+1)%r.ns.np;r.ns.phase=GP.ROLLING;r.ns.dice=null;r.ns.sixCnt=0;setMsg(PL[(pid+1)%r.ns.np].name+"'s turn");}
+    setOpts([]);setGs(r.ns);
+  },[gs,opts,setGs,setOpts,setMsg,props]);
+
+  var doRoll=useCallback(function(isBot){
+    if(gs.phase!==GP.ROLLING||rolling) return;
+    sfx.p("dice");setRolling(true);var cnt=0;
+    var iv=setInterval(function(){
+      setGs(function(p){return Object.assign({},p,{dice:Math.floor(Math.random()*6)+1});});cnt++;
+      if(cnt>=(isBot?6:10)){clearInterval(iv);var val=fairDice();if(val===6) sfx.p("six");
+        setGs(function(prev){
+          var ns=Object.assign({},prev,{dice:val});
+          if(val===6){ns.sixCnt=prev.sixCnt+1;if(ns.sixCnt>=3){sfx.p("error");ns.phase=GP.ROLLING;ns.dice=null;ns.sixCnt=0;ns.cur=(prev.cur+1)%prev.np;setMsg(PL[(prev.cur+1)%prev.np].name+"'s turn");setOpts([]);setRolling(false);return ns;}}else{ns.sixCnt=0;}
+          var mo=getOpts(Object.assign({},ns));
+          if(mo.length===0){sfx.p("error");ns.phase=GP.ROLLING;ns.dice=null;ns.sixCnt=0;ns.cur=(prev.cur+1)%prev.np;setMsg(PL[(prev.cur+1)%prev.np].name+"'s turn");setOpts([]);}
+          else if(isBot||mo.length===1){var pick=isBot?botPick(Object.assign({},ns)):mo[0];if(pick===-1) pick=mo[0];setTimeout(function(){clickTk(prev.cur,pick);},isBot?600:350);ns.phase=GP.MOVING;setOpts(mo);setMsg("Rolled "+val+"!");}
+          else{ns.phase=GP.MOVING;setOpts(mo);setMsg("Rolled "+val+"! Pick token");}
+          setRolling(false);return ns;
+        });
+      }
+    },70);
+  },[gs.phase,rolling,clickTk,setGs,setOpts,setMsg,setRolling]);
+
+  useEffect(function(){
+    if(gs.bot&&gs.phase===GP.ROLLING&&gs.cur!==0&&!rolling){botTimerRef.current=setTimeout(function(){doRoll(true);},800);}
+    return function(){clearTimeout(botTimerRef.current);};
+  },[gs.cur,gs.phase,gs.bot,rolling,doRoll]);
+
+  return(
+    <div style={{minHeight:"100vh",background:"#FAFAF8",padding:"12px 14px",maxWidth:420,margin:"0 auto"}}>
+      {props.conf&&<div style={{position:"fixed",inset:0,pointerEvents:"none",zIndex:100}}>{Array.from({length:60},function(_,i){return <div key={i} style={{position:"absolute",top:-20,left:Math.random()*100+"%",width:6+Math.random()*10,height:6+Math.random()*10,background:[PL[0].c,PL[1].c,PL[2].c,PL[3].c,"#FFD600"][i%5],borderRadius:Math.random()>0.5?"50%":"2px",animation:"confetti "+(2+Math.random()*3)+"s ease-in forwards",animationDelay:Math.random()*2+"s"}}/>;})}</div>}
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:8}}>
+        <button onClick={props.onExit} style={{padding:"6px 12px",borderRadius:10,background:"#FFF",border:"1px solid #E8E2D8",color:"#9B8E7E",cursor:"pointer",fontSize:11,fontWeight:700}}>← Exit</button>
+        <div style={{display:"flex",gap:6,alignItems:"center"}}>
+          {gs.bot&&<span style={{fontSize:10,color:"#FF6D00",fontWeight:700,padding:"4px 10px",background:"#FFF3E0",borderRadius:8}}>🤖 Bot</span>}
+          {props.stake>0&&<span style={{fontSize:10,color:"#5E35B1",fontWeight:700,padding:"4px 10px",background:"#EDE7F6",borderRadius:8}}>⟠ {props.stake} MON</span>}
+        </div>
+        <span style={{fontSize:9,color:"#C0B8A8",fontWeight:600}}>💰 {props.balance.toLocaleString()}</span>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat("+gs.np+",1fr)",gap:6,marginBottom:6}}>
+        {Array.from({length:gs.np},function(_,i){
+          var pl=PL[i],cur=gs.cur===i&&gs.phase!==GP.OVER,win=gs.winner===i;
+          return <div key={i} style={{padding:"8px 6px",borderRadius:12,textAlign:"center",background:cur?"#FFFFFF":"#F5F2ED",border:"2px solid "+(cur?pl.c:win?"#FFD600":"#E8E2D8"),boxShadow:cur?"0 2px 12px "+pl.c+"22":"none"}}>
+            <div style={{fontSize:9,fontWeight:800,color:cur?pl.c:"#9B8E7E",letterSpacing:1}}>{pl.name}{gs.bot&&i>0?" 🤖":""}</div>
+            <div style={{display:"flex",justifyContent:"center",gap:3,marginTop:3}}>{[0,1,2,3].map(function(t){var tk=gs.tokens[i][t];return <div key={t} style={{width:8,height:8,borderRadius:"50%",background:tk.done?"#FFD600":tk.pos>=0?pl.c:pl.c+"33"}}/>;})}</div>
+            {win&&<div style={{fontSize:9,color:"#FFD600",fontWeight:900}}>👑</div>}
+          </div>;
+        })}
+      </div>
+      {msg&&<div style={{padding:"6px 12px",borderRadius:12,background:cp.c+"0D",border:"1px solid "+cp.c+"22",textAlign:"center",marginBottom:6}}><span style={{fontSize:12,fontWeight:700,color:cp.c}}>{msg}</span></div>}
+      <div style={{padding:4,borderRadius:14,background:"#FFFFFF",border:"1px solid #E8E2D8",marginBottom:8,boxShadow:"0 2px 8px rgba(0,0,0,0.04)"}}>
+        <Board gs={gs} onTk={clickTk} opts={opts} cs={cs}/>
+      </div>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:14,background:"#FFFFFF",borderRadius:16,padding:"12px 16px",border:"1px solid #E8E2D8",boxShadow:"0 2px 8px rgba(0,0,0,0.04)"}}>
+        <div style={{width:36,height:36,borderRadius:"50%",background:"linear-gradient(135deg,"+cp.lt+","+cp.dk+")",display:"flex",alignItems:"center",justifyContent:"center"}}><div style={{width:12,height:12,borderRadius:"50%",background:"rgba(255,255,255,0.5)"}}/></div>
+        <Dice val={gs.dice||1} rolling={rolling} onRoll={function(){doRoll(false);}} off={gs.phase!==GP.ROLLING||rolling||(gs.bot&&gs.cur!==0)}/>
+        <div style={{textAlign:"center"}}><div style={{fontSize:8,color:"#9B8E7E",fontWeight:700,letterSpacing:2}}>TURN</div><div style={{fontSize:13,fontWeight:800,color:"#2D2A26"}}>{cp.name}</div></div>
+        <button onClick={props.onExit} style={{padding:"8px 12px",borderRadius:10,border:"1px solid #E8E2D8",background:"#F5F2ED",color:"#9B8E7E",fontSize:10,cursor:"pointer",fontWeight:700}}>↻</button>
+      </div>
+      {/* WIN / LOSS OVERLAY */}
+      {props.winMsg&&gs.phase===GP.OVER&&<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.45)",backdropFilter:"blur(10px)",zIndex:300,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
+        <div style={{background:"#FFFFFF",borderRadius:28,padding:"32px 28px",textAlign:"center",maxWidth:340,width:"100%",boxShadow:"0 20px 60px rgba(0,0,0,0.15)",animation:"pop 0.3s ease-out"}}>
+          <div style={{fontSize:52,marginBottom:12}}>{props.winMsg.indexOf("You won")>=0?"🏆":"😔"}</div>
+          <div style={{fontSize:20,fontWeight:800,color:"#2D2A26",marginBottom:8}}>{props.winMsg.indexOf("You won")>=0?"Victory!":"Game Over"}</div>
+          <div style={{fontSize:15,fontWeight:700,color:props.winMsg.indexOf("You won")>=0?"#43A047":"#E53935",marginBottom:8,padding:"8px 16px",borderRadius:12,background:props.winMsg.indexOf("You won")>=0?"#E8F5E9":"#FFEBEE"}}>{props.winMsg}</div>
+          <div style={{fontSize:13,color:"#9B8E7E",marginBottom:24}}>Balance: <strong style={{color:"#2D2A26"}}>{props.balance.toLocaleString()} MON</strong></div>
+          <button onClick={props.onExit} style={{width:"100%",padding:14,borderRadius:14,border:"none",background:"linear-gradient(135deg,#FF6D00,#FF8F00)",color:"#FFF",fontSize:15,fontWeight:800,cursor:"pointer",boxShadow:"0 4px 16px rgba(255,109,0,0.25)"}}>BACK TO LOBBY</button>
+        </div>
+      </div>}
+    </div>
+  );
+}
+
+/* ═══════════════ MAIN APP ═══════════════ */
+function App(){
+  var _pg=useState("user"),pg=_pg[0],setPg=_pg[1];
+  var _un=useState(""),un=_un[0],setUn=_un[1];
+  var _av=useState("😎"),av=_av[0],setAv2=_av[1];
+  var _bal=useState(0),bal=_bal[0],setBal=_bal[1];
+  var _totalWon=useState(0),totalWon=_totalWon[0],setTotalWon=_totalWon[1];
+  var _totalMatches=useState(0),totalMatches=_totalMatches[0],setTotalMatches=_totalMatches[1];
+  var _gs=useState(mkSt(4)),gs=_gs[0],setGs=_gs[1];
+  var _rl=useState(false),rl=_rl[0],setRl=_rl[1];
+  var _op=useState([]),op=_op[0],setOp=_op[1];
+  var _ms=useState(""),ms=_ms[0],setMs=_ms[1];
+  var _cf=useState(false),cf=_cf[0],setCf=_cf[1];
+  var _iv=useState(false),iv=_iv[0],setIv=_iv[1];
+  var _sn=useState(true),sn=_sn[0],setSn=_sn[1];
+  var _md=useState(null),md=_md[0],setMd=_md[1];
+  var _curStake=useState(0),curStake=_curStake[0],setCurStake=_curStake[1];
+  var _winMsg=useState(null),winMsg=_winMsg[0],setWinMsg=_winMsg[1];
+  useEffect(function(){sfx.on=sn;},[sn]);
+
+  function claim(n,a){setUn(n);setAv2(a||"😎");setBal(SIGNUP_BONUS);sfx.p("enter");setPg("home");}
+
+  function startGame(np,isBot,stake){
+    if(stake>0&&bal<stake) return;
+    if(stake>0) setBal(function(b){return b-stake;});
+    setCurStake(stake);setWinMsg(null);
+    var s=mkSt(np);s.phase=GP.ROLLING;s.mid="match-"+Date.now();s.bot=isBot;
+    setGs(s);setOp([]);setCf(false);setMs(PL[0].name+" — Roll!");sfx.p("click");setMd(null);setPg("game");
+    setTotalMatches(function(m){return m+1;});
+  }
+
+  function handleWin(winnerIdx){
+    if(curStake===0){setWinMsg(winnerIdx===0?PL[0].name+" wins! (Free match)":PL[winnerIdx].name+" wins! (Free match)");return;}
+    var np=gs.np;var pool=POOLS.find(function(p){return p.entry===curStake;});
+    if(!pool){setWinMsg(PL[winnerIdx].name+" wins!");return;}
+    if(winnerIdx===0){
+      var prize=np===4?pool.prize4[0]:pool.prize2[0];
+      setBal(function(b){return b+prize;});setTotalWon(function(w){return w+prize;});
+      setWinMsg("You won "+prize+" MON! 🎉");
+    } else if(winnerIdx===1&&np===4){
+      var p2=pool.prize4[1];setBal(function(b){return b+p2;});
+      setWinMsg("2nd place! Won "+p2+" MON");
+    } else {
+      setWinMsg(PL[winnerIdx].name+" wins. You lost "+curStake+" MON");
+    }
+  }
+
+  function exit(){setGs(mkSt(4));setOp([]);setMs("");setCf(false);setWinMsg(null);setCurStake(0);setPg("home");}
+
+  return(
+    <div>
+      {pg==="user"&&<UserPage onClaim={claim}/>}
+      {pg==="home"&&<HomePage user={un} avatar={av} balance={bal} totalWon={totalWon} totalMatches={totalMatches} onMode={function(m){sfx.p("click");setMd(m);}} onLB={function(){sfx.p("click");setPg("lb");}} onInv={function(){sfx.p("click");setIv(true);}} sound={sn} setSound={setSn}/>}
+      {pg==="lb"&&<LBPage onBack={function(){sfx.p("click");setPg("home");}}/>}
+      {pg==="game"&&<GamePage gs={gs} setGs={setGs} opts={op} setOpts={setOp} msg={ms} setMsg={setMs} rolling={rl} setRolling={setRl} conf={cf} setConf={setCf} onExit={exit} sound={sn} setSound={setSn} stake={curStake} winMsg={winMsg} onWin={handleWin} balance={bal}/>}
+      {md==="online"&&<OnlineModal onClose={function(){setMd(null);}} onStart={startGame} balance={bal}/>}
+      {md==="friends"&&<FriendsModal onClose={function(){setMd(null);}} onStart={startGame}/>}
+      {md==="team"&&<TeamModal onClose={function(){setMd(null);}} onStart={startGame}/>}
+      {(md==="computer"||md==="tournament")&&<SimpleModal mode={md} onClose={function(){setMd(null);}} onStart={startGame}/>}
+      {iv&&<InvModal onClose={function(){setIv(false);}} user={un}/>}
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800;900&display=swap');
+        *{box-sizing:border-box;margin:0;padding:0;font-family:'DM Sans',sans-serif;}
+        body{background:#FAFAF8 !important;}
+        @keyframes bob{0%,100%{transform:translateY(0);}50%{transform:translateY(-4px);}}
+        @keyframes spin{to{transform:rotate(360deg);}}
+        @keyframes pulse{0%,100%{opacity:0.5;}50%{opacity:1;}}
+        @keyframes confetti{0%{transform:translateY(0) rotate(0);opacity:0.9;}100%{transform:translateY(100vh) rotate(720deg);opacity:0;}}
+        @keyframes slideUp{from{transform:translateY(100%);}to{transform:translateY(0);}}
+        @keyframes pop{from{transform:scale(0.8);opacity:0;}to{transform:scale(1);opacity:1;}}
+        .diceAnim{animation:diceW 0.1s ease-in-out infinite alternate;}
+        @keyframes diceW{0%{transform:scale(1.08) rotate(-10deg);}100%{transform:scale(1.16) rotate(10deg);}}
+        ::-webkit-scrollbar{width:3px;}::-webkit-scrollbar-thumb{background:rgba(0,0,0,0.08);border-radius:3px;}
+        button:active{transform:scale(0.96) !important;}input:focus{outline:none;}
+      `}</style>
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(React.createElement(App));
+  </script>
+</body>
+</html>
